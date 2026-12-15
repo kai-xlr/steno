@@ -35,6 +35,7 @@ use futures::lock::Mutex;
 use futures::FutureExt;
 use futures::StreamExt;
 use futures::TryStreamExt;
+use petgraph::algo::has_path_connecting;
 use petgraph::algo::toposort;
 use petgraph::graph::NodeIndex;
 use petgraph::visit::Topo;
@@ -751,8 +752,38 @@ impl<UserType: SagaType> SagaExecutor<UserType> {
                     );
                 }
                 InternalNode::Constant { .. } => (),
-                InternalNode::SubsagaStart { .. } => {
+                InternalNode::SubsagaStart {
+                    saga_name: subsaga_name,
+                    params_node_name,
+                } => {
                     nsubsaga_start += 1;
+
+                    let params_node_index =
+                        saga.graph.node_indices().find(|&candidate| {
+                            saga.graph[candidate].node_name()
+                                == Some(params_node_name)
+                        });
+                    let Some(params_node_index) = params_node_index else {
+                        return Err(anyhow!(
+                            "subsaga {:?} refers to missing parameter node \
+                             {:?}",
+                            subsaga_name,
+                            params_node_name
+                        ));
+                    };
+
+                    ensure!(
+                        has_path_connecting(
+                            &saga.graph,
+                            params_node_index,
+                            node_index,
+                            None,
+                        ),
+                        "parameter node {:?} is not an ancestor of subsaga \
+                         {:?}",
+                        params_node_name,
+                        subsaga_name
+                    );
                 }
                 InternalNode::SubsagaEnd { .. } => {
                     nsubsaga_end += 1;

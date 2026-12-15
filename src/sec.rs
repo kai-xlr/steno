@@ -1554,6 +1554,72 @@ mod test {
         )
     }
 
+    async fn assert_subsaga_parameter_source_rejected(
+        params_node_name: &str,
+        expected_error: &str,
+    ) {
+        let log = new_log();
+        let sec = new_sec(&log);
+        let mut registry = crate::ActionRegistry::new();
+        crate::load_example_actions(&mut registry);
+        let registry = Arc::new(registry);
+        let dag = crate::make_example_provision_dag(crate::ExampleParams {
+            instance_name: String::from("test instance"),
+            number_of_instances: 1,
+        });
+        let mut dag_json = serde_json::to_value(&*dag).unwrap();
+
+        let subsaga_start = dag_json["graph"]["nodes"]
+            .as_array_mut()
+            .expect("serialized graph should contain a node array")
+            .iter_mut()
+            .find_map(|node| node.get_mut("SubsagaStart"))
+            .expect("example saga should contain a subsaga start node");
+        subsaga_start["params_node_name"] =
+            serde_json::Value::String(params_node_name.to_string());
+
+        let error = sec
+            .saga_resume(
+                SagaId::new_v4(),
+                Arc::new(crate::ExampleContext),
+                dag_json,
+                registry,
+                vec![],
+            )
+            .await
+            .err()
+            .expect("invalid subsaga parameter source should be rejected");
+
+        let message = format!("{:#}", error);
+        assert!(
+            message.contains(expected_error),
+            "unexpected recovery error: {}",
+            message
+        );
+        assert!(sec
+            .saga_list(None, NonZeroU32::new(1).unwrap())
+            .await
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_saga_resume_rejects_missing_subsaga_parameter_source() {
+        assert_subsaga_parameter_source_rejected(
+            "missing_parameter",
+            "refers to missing parameter node",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn test_saga_resume_rejects_non_ancestor_subsaga_parameter_source() {
+        assert_subsaga_parameter_source_rejected(
+            "instance_ip",
+            "is not an ancestor of subsaga",
+        )
+        .await;
+    }
+
     struct TestArguments<'a> {
         repeat: Option<(NodeIndex, RepeatInjected)>,
         fail_node: Option<NodeIndex>,
